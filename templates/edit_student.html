@@ -16,6 +16,9 @@
 </header>
 <main class="container small-container">
     <div class="page-title"><div><h1>Öğrenci Düzenle</h1><p>{{ student.name }} bilgilerini güncelle.</p></div></div>
+    {% for message in get_flashed_messages() %}
+    <div class="alert" role="alert">{{ message }}</div>
+    {% endfor %}
     <section class="form-card">
         <form method="POST">
             <div class="form-grid">
@@ -33,8 +36,40 @@
                     <small>Eski öğrencilerin gerçek başlangıç tarihini buradan girebilirsiniz.</small>
                 </div>
                 <div class="form-group">
-                    <label>Sınıf / Grup</label>
-                    <input type="text" name="class_group" value="{{ student.class_group or '' }}" placeholder="Örn: Cumartesi 11:00">
+                    <label for="class_group">Sınıf / Grup</label>
+                    <select id="group_mode" name="group_mode" aria-label="Grup işlem türü">
+                        <option value="existing">Mevcut grubu seç</option>
+                        <option value="new">Yeni grup oluştur</option>
+                    </select>
+                    <select id="class_group" name="class_group">
+                        <option value="">Grupsuz</option>
+                        {% for group in groups %}
+                        <option value="{{ group }}" {% if group == selected_group %}selected{% endif %}>{{ group }}</option>
+                        {% endfor %}
+                    </select>
+                    <div id="new_group_field" hidden>
+                        <label for="new_class_group">Yeni grup adı</label>
+                        <input id="new_class_group" name="new_class_group" maxlength="120" disabled placeholder="Örn: Cumartesi 11:00">
+                    </div>
+                    <small>Yazım hatalarını önlemek için mevcut grubu listeden seçin.</small>
+                    <script>
+                    (() => {
+                        const mode = document.getElementById('group_mode');
+                        const existing = document.getElementById('class_group');
+                        const field = document.getElementById('new_group_field');
+                        const input = document.getElementById('new_class_group');
+                        function sync() {
+                            const creating = mode.value === 'new';
+                            existing.hidden = creating;
+                            existing.disabled = creating;
+                            field.hidden = !creating;
+                            input.disabled = !creating;
+                            input.required = creating;
+                        }
+                        mode.addEventListener('change', sync);
+                        sync();
+                    })();
+                    </script>
                 </div>
                 <div class="form-group">
                     <label>Veli Adı Soyadı</label>

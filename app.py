@@ -819,6 +819,39 @@ def students():
         finance_privacy_enabled=finance_is_required(school_id),
         finance_visible=finance_can_view(school_id)
     )
+def student_group_options(conn, school_id):
+    return [row[0] for row in conn.execute("""
+        SELECT DISTINCT class_group FROM students
+        WHERE school_id = ? AND class_group IS NOT NULL AND TRIM(class_group) != ''
+        ORDER BY class_group
+    """, (school_id,))]
+
+def group_key(value):
+    import unicodedata
+    return " ".join(unicodedata.normalize("NFC", value).translate(str.maketrans("Iİ", "ıi")).casefold().split())
+
+def resolve_student_group(conn, school_id, form):
+    groups = student_group_options(conn, school_id)
+    mode = form.get("group_mode", "existing")
+    if mode == "existing":
+        selected = form.get("class_group", "")
+        if selected == "" or selected in groups:
+            return selected
+        raise ValueError("Mevcut gruplardan birini seçin.")
+    if mode != "new":
+        raise ValueError("Geçersiz grup seçimi.")
+    name = " ".join(form.get("new_class_group", "").split())
+    if not name or len(name) > 120:
+        raise ValueError("Yeni grup adı 1–120 karakter olmalıdır.")
+    matches = [group for group in groups if group_key(group) == group_key(name)]
+    if matches:
+        if name in matches:
+            return name
+        if len(matches) == 1:
+            return matches[0]
+        raise ValueError("Benzer birden fazla grup var. Listeden seçim yapın.")
+    return name
+
 @app.route(
     "/student/add",
     methods=["GET", "POST"]
@@ -830,7 +863,6 @@ def add_student():
     if request.method == "POST":
         name = request.form.get("name")
         birth_year = request.form.get("birth_year")
-        class_group = request.form.get("class_group", "").strip()
         parent_name = request.form.get("parent_name")
         phone = request.form.get("phone")
         if finance_can_view(school_id):
@@ -844,6 +876,13 @@ def add_student():
             flash(str(exc))
             return redirect(url_for("add_student"))
         conn = get_db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            class_group = resolve_student_group(conn, school_id, request.form)
+        except ValueError as exc:
+            conn.close()
+            flash(str(exc))
+            return redirect(url_for("add_student"))
         conn.execute("""
             INSERT INTO students
             (
@@ -882,8 +921,12 @@ def add_student():
         return redirect(
             url_for("students")
         )
+    conn = get_db()
+    groups = student_group_options(conn, school_id)
+    conn.close()
     return render_template(
         "add_student.html",
+        groups=groups, selected_group="",
         today_iso=datetime.now().strftime("%Y-%m-%d"),
         finance_privacy_enabled=finance_is_required(school_id),
         finance_visible=finance_can_view(school_id)
@@ -912,7 +955,6 @@ def edit_student(student_id):
     if request.method == "POST":
         name = request.form.get("name")
         birth_year = request.form.get("birth_year")
-        class_group = request.form.get("class_group", "").strip()
         parent_name = request.form.get("parent_name")
         phone = request.form.get("phone")
         if finance_can_view(school_id):
@@ -922,6 +964,13 @@ def edit_student(student_id):
         notes = request.form.get("notes")
         try:
             enrollment_date = parse_enrollment_date(request.form.get("enrollment_date"))
+        except ValueError as exc:
+            conn.close()
+            flash(str(exc))
+            return redirect(url_for("edit_student", student_id=student_id))
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            class_group = resolve_student_group(conn, school_id, request.form)
         except ValueError as exc:
             conn.close()
             flash(str(exc))
@@ -966,9 +1015,11 @@ def edit_student(student_id):
         return redirect(
             url_for("students")
         )
+    groups = student_group_options(conn, school_id)
     conn.close()
     return render_template(
         "edit_student.html",
+        groups=groups, selected_group=student["class_group"] or "",
         student=student,
         finance_privacy_enabled=finance_is_required(school_id),
         finance_visible=finance_can_view(school_id)
